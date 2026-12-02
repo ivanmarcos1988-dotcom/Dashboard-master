@@ -1965,6 +1965,7 @@ mark.hl{background:#fde68a;color:var(--ink);border-radius:2px;padding:0 1px}
         <span id="cal-title" style="font-weight:600;font-size:0.95rem;min-width:160px;text-align:center"></span>
         <button class="btn btn-ghost btn-sm" id="cal-next" onclick="calNav(1)">›</button>
         <button class="btn btn-ghost btn-sm" onclick="calGoToday()">Hoy</button>
+        <button class="btn btn-ghost btn-sm" onclick="imprimirCalendario()" title="Imprimir o guardar en PDF la vista actual (mes o semana)">🖨️ Imprimir</button>
         <div style="display:flex;gap:0.25rem;margin-left:0.5rem">
           <button class="btn btn-secondary btn-sm" id="cal-view-month" onclick="setCalView('month')">Mes</button>
           <button class="btn btn-ghost btn-sm" id="cal-view-week" onclick="setCalView('week')">Semana</button>
@@ -13256,10 +13257,13 @@ function renderCalendario() {
 // Build a flat list of all events { dateStr, type, label, timeStr }
 function getCalEvents() {
   const events = {};
-  function add(dateStr, type, label, timeStr, tip) {
+  function add(dateStr, type, label, timeStr, tip, sortHora) {
     if (!dateStr) return;
     if (!events[dateStr]) events[dateStr] = [];
-    events[dateStr].push({ type, label, timeStr: timeStr||'', tip: tip||'' });
+    // sortKey: hora de inicio ("HH:MM"); las entregas usan su hora límite; sin hora → al final del día
+    const ini = (timeStr || '').split('–')[0].trim();
+    const key = /^\d{1,2}:\d{2}$/.test(ini) ? ini : (/^\d{1,2}:\d{2}$/.test(sortHora || '') ? sortHora : '99:99');
+    events[dateStr].push({ type, label, timeStr: timeStr||'', tip: tip||'', sortKey: key.padStart(5, '0') });
   }
   // Texto del globo al pasar el ratón por una tarea: fecha límite, estado y nota
   function tipTarea(a, t) {
@@ -13279,7 +13283,7 @@ function getCalEvents() {
       add(h.dia, 'clase', a.nombre, h.horaInicio ? h.horaInicio + (h.horaFin ? '–'+h.horaFin : '') : '');
     });
     (a.tareas||[]).forEach(t => {
-      if (t.fechaLimite) add(t.fechaLimite, 'entrega', tareaMarca(t)+t.texto+(t.completada?' (hecha'+(t.nota!=null&&t.nota!==''?', nota '+t.nota:'')+')':tareaEntregada(t)?' (entregada)':''), '', tipTarea(a, t));
+      if (t.fechaLimite) add(t.fechaLimite, 'entrega', tareaMarca(t)+t.texto+(t.completada?' (hecha'+(t.nota!=null&&t.nota!==''?', nota '+t.nota:'')+')':tareaEntregada(t)?' (entregada)':''), '', tipTarea(a, t), t.horaLimite || '23:59');
     });
   });
   actividades.forEach(a => {
@@ -13301,6 +13305,8 @@ function getCalEvents() {
       if (t.fecha && !t.done) add(t.fecha, 'tfm', '📝 ' + t.titulo, '');
     });
   } catch(e) {}
+  // Orden cronológico dentro de cada día
+  Object.keys(events).forEach(d => events[d].sort((x, y) => x.sortKey.localeCompare(y.sortKey)));
   return events;
 }
 
@@ -13349,6 +13355,79 @@ function renderCalMonth() {
   }
   html += `</div></div>`;
   document.getElementById('cal-container').innerHTML = html;
+}
+
+// Imprime (o guarda en PDF) la vista actual del calendario: mes o semana
+function imprimirCalendario() {
+  renderCalendario(); // asegura que el título (mes o semana) está actualizado
+  const events = getCalEvents();
+  const esc = t => String(t == null ? '' : t).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  const col = { clase:['#d1fae5','#065f46'], entrega:['#fee2e2','#991b1b'], actividad:['#ede9fe','#4c1d95'], objetivo:['#fef9c3','#854d0e'], tfm:['#dbeafe','#1e3a8a'] };
+  const ev = e => { const c = col[e.type] || ['#eee','#333']; return `<div class="ev" style="background:${c[0]};color:${c[1]}">${e.timeStr ? '<b>'+esc(e.timeStr)+'</b> ' : ''}${esc(e.label)}</div>`; };
+  const hoyStr = localDateStr(new Date());
+  const titulo = document.getElementById('cal-title').textContent;
+  let cuerpo = '';
+
+  if (calView === 'month') {
+    const y = calDate.getFullYear(), m = calDate.getMonth();
+    let startDow = new Date(y, m, 1).getDay(); startDow = startDow === 0 ? 6 : startDow - 1;
+    const daysInMonth = new Date(y, m + 1, 0).getDate();
+    const totalCells = Math.ceil((startDow + daysInMonth) / 7) * 7;
+    cuerpo = '<div class="grid head">' + ['Lunes','Martes','Miércoles','Jueves','Viernes','Sábado','Domingo'].map(d => `<div>${d}</div>`).join('') + '</div><div class="grid body">';
+    for (let c = 0; c < totalCells; c++) {
+      const date = new Date(y, m, 1 + c - startDow);
+      const ds = localDateStr(date);
+      cuerpo += `<div class="cell ${date.getMonth() !== m ? 'otro' : ''} ${ds === hoyStr ? 'hoy' : ''}"><div class="num">${date.getDate()}</div>${(events[ds] || []).map(ev).join('')}</div>`;
+    }
+    cuerpo += '</div>';
+  } else {
+    const d = new Date(calDate);
+    d.setDate(d.getDate() - (d.getDay() === 0 ? 6 : d.getDay() - 1));
+    d.setHours(0,0,0,0);
+    const nombres = ['Lunes','Martes','Miércoles','Jueves','Viernes','Sábado','Domingo'];
+    cuerpo = '<div class="semana">';
+    for (let i = 0; i < 7; i++) {
+      const dd = new Date(d.getTime() + i * 86400000);
+      const ds = localDateStr(dd);
+      const lista = events[ds] || [];
+      cuerpo += `<div class="fila ${ds === hoyStr ? 'hoy' : ''}"><div class="dia"><b>${nombres[i]}</b><br>${dd.getDate()} ${dd.toLocaleDateString('es-ES',{month:'short'})}</div><div class="evs">${lista.length ? lista.map(ev).join('') : '<span class="vacio">—</span>'}</div></div>`;
+    }
+    cuerpo += '</div>';
+  }
+
+  const leyenda = [['clase','Clase'],['entrega','Entrega'],['actividad','Actividad'],['objetivo','Objetivo'],['tfm','TFM']]
+    .map(([k, n]) => `<span><i style="background:${col[k][0]};border:1px solid ${col[k][1]}"></i>${n}</span>`).join('');
+
+  const html = `<!DOCTYPE html><html lang="es"><head><meta charset="UTF-8"><title>Calendario – ${esc(titulo)}</title>
+  <style>
+    @page { size: A4 landscape; margin: 10mm; }
+    * { box-sizing: border-box; }
+    body { font-family: Arial, Helvetica, sans-serif; color:#1f2937; margin:0; font-size:10pt; }
+    h1 { font-size: 16pt; margin: 0 0 2mm; } .sub { color:#6b7280; font-size:8.5pt; margin-bottom:4mm; }
+    .grid { display:grid; grid-template-columns: repeat(7, 1fr); }
+    .head div { background:#f3f4f6; border:1px solid #d1d5db; padding:1.5mm; font-weight:bold; text-align:center; font-size:8.5pt; }
+    .cell { border:1px solid #d1d5db; min-height:27mm; padding:1mm; break-inside:avoid; }
+    .cell.otro { background:#fafafa; color:#9ca3af; } .cell.hoy { outline:2px solid #059669; outline-offset:-2px; }
+    .num { font-weight:bold; font-size:9pt; margin-bottom:0.8mm; }
+    .ev { font-size:7.2pt; border-radius:1.2mm; padding:0.6mm 1.2mm; margin-bottom:0.7mm; line-height:1.25; }
+    .semana .fila { display:grid; grid-template-columns: 28mm 1fr; border:1px solid #d1d5db; border-top:none; break-inside:avoid; }
+    .semana .fila:first-child { border-top:1px solid #d1d5db; }
+    .semana .dia { background:#f3f4f6; padding:2.5mm; font-size:9pt; } .semana .evs { padding:2mm; }
+    .semana .ev { font-size:9.5pt; padding:1.2mm 2mm; margin-bottom:1.2mm; } .semana .fila.hoy .dia { background:#d1fae5; } .vacio { color:#9ca3af; }
+    .leyenda { margin-top:4mm; font-size:8pt; display:flex; gap:5mm; } .leyenda i { display:inline-block; width:3mm; height:3mm; margin-right:1.5mm; vertical-align:middle; }
+    @media print { body { -webkit-print-color-adjust: exact; print-color-adjust: exact; } }
+  </style></head><body>
+    <h1>📅 ${esc(titulo)}</h1>
+    <div class="sub">${esc(masterName || 'Máster')} · Vista ${calView === 'month' ? 'mensual' : 'semanal'} · Generado el ${new Date().toLocaleDateString('es-ES')}</div>
+    ${cuerpo}
+    <div class="leyenda">${leyenda}</div>
+    <script>window.onload = function(){ window.print(); }<\/script>
+  </body></html>`;
+
+  const win = window.open('', '_blank', 'width=1100,height=800');
+  if (!win) { toast('Permite las ventanas emergentes para imprimir', 'error'); return; }
+  win.document.write(html);
+  win.document.close();
 }
 
 function renderCalWeek() {
