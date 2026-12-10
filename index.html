@@ -15013,8 +15013,17 @@ function renderHistorial() {
           fecha: n.fecha,
           extra: ` · <strong>${n.nota}/10</strong>`
         }));
+        // Tareas antiguas sin historial: reconstruir desde fechaEntrega / nota
+        if (!(t.historialEntregas||[]).length && t.fechaEntrega) {
+          items.push({ ts: t.fechaEntrega, icon: '📤', label: 'Entrega', fecha: t.fechaEntrega, extra: '' });
+        }
+        if (!(t.historialNotas||[]).length && t.completada) {
+          const fN = t.fechaNota || t.fechaEntrega || '';
+          items.push({ ts: (fN||'') + 'T23', icon: '✅', label: 'Aprobada', fecha: fN,
+            extra: (t.nota!=null && t.nota!=='') ? ` · <strong>${t.nota}/10</strong>` : '' });
+        }
         items.sort((a,b) => (a.ts||'').localeCompare(b.ts||''));
-        if (!items.length) return '';
+        if (!items.length) return '<div style="padding:0.6rem 0;border-bottom:1px solid var(--border);font-weight:500;font-size:0.85rem">'+t.texto+'</div>';
         const timeline = items.map(it =>
           `<div style="font-size:0.78rem;color:var(--text-muted);padding:0.15rem 0;border-left:2px solid var(--border);padding-left:0.5rem;margin-left:0.3rem">${it.icon} <strong>${formatDate(it.fecha)}</strong> · ${it.label}${it.extra}</div>`
         ).join('');
